@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Legal Agreement Processor</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📋</text></svg>">
+    <link rel="stylesheet" href="css/styles.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+</head>
+<body>
+    <div class="app-container">
+        <header class="app-header">
+            <h1>Legal Agreement Processor</h1>
+            <p class="subtitle">Fill document templates conversationally</p>
+        </header>
+
+        <!-- Upload Screen -->
+        <div id="upload-screen" class="screen">
+            <div class="upload-container">
+                <div id="drop-zone" class="drop-zone">
+                    <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                    </svg>
+                    <h2>Upload Agreement Document</h2>
+                    <p>Drag and drop your .docx file here, or click to browse</p>
+                    <p class="file-requirements">Maximum file size: 10MB | Supported format: .docx</p>
+                </div>
+                <input type="file" id="file-input" accept=".docx" style="display: none;">
+                <div id="upload-error" class="error-message"></div>
+                <div id="upload-progress" class="progress-bar">
+                    <div class="progress-fill"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Analysis Screen -->
+        <div id="analysis-screen" class="screen" style="display: none;">
+            <h2>Document Analysis</h2>
+            <div class="document-info">
+                <p><strong>File:</strong> <span id="doc-filename"></span></p>
+                <p><strong>Size:</strong> <span id="doc-size"></span></p>
+            </div>
+            <div class="analysis-results">
+                <h3 id="analysis-message"></h3>
+                <div id="detected-fields" class="detected-fields-list"></div>
+            </div>
+            <div class="action-buttons">
+                <button id="start-filling-btn" class="btn btn-primary">Start Filling</button>
+                <button id="reupload-btn" class="btn btn-secondary">Upload Different Document</button>
+            </div>
+        </div>
+
+        <!-- Form Screen -->
+        <div id="form-screen" class="screen" style="display: none;">
+            <div class="progress-indicator">
+                <span id="progress-text">Question 1 of 5</span>
+                <div class="progress-bar-thin">
+                    <div id="progress-fill-thin" class="progress-fill"></div>
+                </div>
+            </div>
+            <div class="chat-container">
+                <div class="chat-messages" id="chat-messages"></div>
+            </div>
+            <div class="input-container">
+                <div class="input-wrapper">
+                    <input type="text" id="user-input" class="chat-input" placeholder="Type your answer...">
+                    <div id="input-error" class="input-error"></div>
+                </div>
+                <div class="form-actions">
+                    <button id="back-btn" class="btn btn-secondary" disabled>← Back</button>
+                    <button id="skip-btn" class="btn btn-secondary">Skip</button>
+                    <button id="next-btn" class="btn btn-primary">Next →</button>
+                </div>
+            </div>
+            <div class="form-bottom-actions">
+                <button id="edit-responses-btn" class="btn btn-secondary">View All Responses</button>
+                <button id="preview-btn" class="btn btn-secondary">Preview Document</button>
+            </div>
+        </div>
+
+        <!-- Preview Screen -->
+        <div id="preview-screen" class="screen" style="display: none;">
+            <h2>Document Preview</h2>
+            <div id="preview-extra-message" class="preview-message"></div>
+            <div class="preview-tabs">
+                <button id="original-tab" class="tab-btn active">Original Template</button>
+                <button id="completed-tab" class="tab-btn">Completed Document</button>
+            </div>
+            <div class="preview-content">
+                <div id="original-preview" class="document-preview">
+                    <div class="document-content" id="original-content"></div>
+                </div>
+                <div id="completed-preview" class="document-preview" style="display: none;">
+                    <div class="document-content" id="completed-content"></div>
+                </div>
+            </div>
+            <div class="preview-actions">
+                <button id="download-btn" class="btn btn-primary">Download Completed Document</button>
+                <button id="edit-from-preview-btn" class="btn btn-secondary">← Edit Responses</button>
+                <button id="reupload-btn-preview" class="btn btn-secondary">Upload Another Document</button>
+            </div>
+        </div>
+
+        <!-- Loading Overlay -->
+        <div id="loading-overlay" class="loading-overlay">
+            <div class="spinner"></div>
+            <p>Processing document...</p>
+        </div>
+    </div>
+
+    <script>
+        // ============= UTILITIES =============
+        function formatFileSize(bytes) {
+            if (bytes === 0) return '0 Bytes';
+            const k = 1024;
+            const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i];
+        }
+
+        function formatFieldName(key) {
+            return key
+                .replace(/_/g, ' ')
+                .replace(/([A-Z])/g, ' $1')
+                .trim()
+                .split(' ')
+                .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+                .join(' ');
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function escapeRegExp(string) {
+            return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        }
+
+        function showLoading(show) {
+            const overlay = document.getElementById('loading-overlay');
+            if (overlay) {
+                overlay.style.display = show ? 'flex' : 'none';
+            }
+        }
+
+        function showError(elementId, message) {
+            const errorElement = document.getElementById(elementId);
+            if (errorElement) {
+                errorElement.textContent = message;
+                errorElement.classList.add('show');
+            }
+        }
+
+        function hideError(elementId) {
+            const errorElement = document.getElementById(elementId);
+            if (errorElement) {
+                errorElement.classList.remove('show');
+            }
+        }
+
+        // ============= DOCX PARSER =============
+        async function parseDocxFile(file) {
+            try {
+                const zip = await JSZip.loadAsync(file);
+                
+                // .docx files contain XML in document.xml
+                const documentXml = await zip.file('word/document.xml').async('text');
+                
+                // Extract text from XML
+                const parser = new DOMParser();
+                const xmlDoc = parser.parseFromString(documentXml, 'text/xml');
+                
+                // Get all text elements
+                const textElements = xmlDoc.getElementsByTagName('w:t');
+                let fullText = '';
+                
+                for (let i = 0; i < textElements.length; i++) {
+                    fullText += textElements[i].textContent;
+                }
+                
+                console.log('Extracted text from .docx:', fullText);
+                
+                if (!fullText.trim()) {
+                    throw new Error('Document appears to be empty');
+                }
+                
+                return fullText;
+            } catch (error) {
+                console.error('Error parsing .docx:', error);
+                throw new Error('Failed to parse document. Make sure it is a valid .docx file.');
+            }
+        }
+
+        const PLACEHOLDER_PATTERNS = [
+            /\{\{([^}]+)\}\}/g,
+            /\{([^}]+)\}/g,
+            /\[([^\]]+)\]/g
+        ];
+
+        const FIELD_TYPE_KEYWORDS = {
+            email: ['email', 'e-mail', 'mail'],
+            date: ['date', 'day', 'year', 'month', 'when', 'time'],
+            number: ['amount', 'number', 'count', 'quantity', 'price', 'cost', 'value', 'sum']
+        };
+
+        function extractPlaceholders(text) {
+            const placeholders = new Set();
+            PLACEHOLDER_PATTERNS.forEach(pattern => {
+                pattern.lastIndex = 0;
+                let match;
+                while ((match = pattern.exec(text)) !== null) {
+                    const placeholder = match[1].trim();
+                    if (placeholder) {
+                        placeholders.add(placeholder);
+                    }
+                }
+            });
+            return Array.from(placeholders);
+        }
+
+        function inferFieldType(key) {
+            const lowerKey = key.toLowerCase();
+            for (const [type, keywords] of Object.entries(FIELD_TYPE_KEYWORDS)) {
+                if (keywords.some(kw => lowerKey.includes(kw))) {
+                    return type;
+                }
+            }
+            return 'text';
+        }
+
+        function validateInput(value, type) {
+            if (!value || !value.trim()) return false;
+            switch (type) {
+                case 'email': return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+                case 'date': return /^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}$/.test(value) || !isNaN(Date.parse(value));
+                case 'number': return /^\d+(\.\d+)?$/.test(value);
+                default: return value.trim().length > 0;
+            }
+        }
+
+        function highlightPlaceholders(text, placeholders) {
+            let highlighted = escapeHtml(text);
+            placeholders.forEach(field => {
+                const patterns = [`{{${field.key}}}`, `{${field.key}}`, `[${field.key}]`];
+                patterns.forEach(pattern => {
+                    const escaped = escapeHtml(pattern);
+                    highlighted = highlighted.replace(
+                        new RegExp(escapeRegExp(escaped), 'g'),
+                        `<span class="placeholder-highlight">${escaped}</span>`
+                    );
+                });
+            });
+            return highlighted;
+        }
+
+        function fillPlaceholders(text, placeholders, userResponses) {
+            let filled = escapeHtml(text);
+            placeholders.forEach(field => {
+                const value = userResponses.get(field.key) || `[${field.key}]`;
+                const patterns = [`{{${field.key}}}`, `{${field.key}}`, `[${field.key}]`];
+                patterns.forEach(pattern => {
+                    const escaped = escapeHtml(pattern);
+                    filled = filled.replace(
+                        new RegExp(escapeRegExp(escaped), 'g'),
+                        `<span class="filled-value">${escapeHtml(value)}</span>`
+                    );
+                });
+            });
+            return filled;
+        }
+
+        // ============= MAIN APP =============
+        const state = {
+            currentScreen: 'upload',
+            document: null,
+            placeholders: [],
+            userResponses: new Map(),
+            currentQuestionIndex: -1,
+            originalText: '',
+            fileName: '',
+            noPlaceholders: false,
+            formState: -1
+        };
+
+        const MAX_FILE_SIZE = 10 * 1024 * 1024;
+
+        function init() {
+            console.log('✓ App initializing');
+            setupEventListeners();
+            showScreen('upload');
+        }
+
+        function setupEventListeners() {
+            const dropZone = document.getElementById('drop-zone');
+            const fileInput = document.getElementById('file-input');
+
+            dropZone.onclick = function(e) {
+                e.preventDefault();
+                fileInput.click();
+            };
+
+            dropZone.ondragover = function(e) {
+                e.preventDefault();
+                dropZone.classList.add('drag-over');
+            };
+
+            dropZone.ondragleave = function(e) {
+                e.preventDefault();
+                dropZone.classList.remove('drag-over');
+            };
+
+            dropZone.ondrop = function(e) {
+                e.preventDefault();
+                dropZone.classList.remove('drag-over');
+                if (e.dataTransfer.files.length > 0) {
+                    processFile(e.dataTransfer.files[0]);
+                }
+            };
+
+            fileInput.onchange = function(e) {
+                if (e.target.files.length > 0) {
+                    processFile(e.target.files[0]);
+                }
+            };
+
+            document.getElementById('start-filling-btn').onclick = function() {
+                if (state.noPlaceholders) {
+                    showScreen('preview');
+                } else {
+                    state.currentQuestionIndex = -1;
+                    showScreen('form');
+                    askNextQuestion();
+                }
+            };
+
+            document.getElementById('reupload-btn').onclick = resetApp;
+            document.getElementById('next-btn').onclick = handleNext;
+            document.getElementById('back-btn').onclick = handleBack;
+            document.getElementById('skip-btn').onclick = handleSkip;
+            document.getElementById('preview-btn').onclick = function() { 
+                state.formState = state.currentQuestionIndex;
+                showScreen('preview'); 
+            };
+            document.getElementById('edit-responses-btn').onclick = function() {
+                state.currentQuestionIndex = -1;
+                showScreen('form');
+                askNextQuestion();
+            };
+            document.getElementById('user-input').onkeypress = function(e) {
+                if (e.key === 'Enter') handleNext();
+            };
+            document.getElementById('original-tab').onclick = showOriginalDoc;
+            document.getElementById('completed-tab').onclick = showCompletedDoc;
+            document.getElementById('download-btn').onclick = handleDownload;
+            document.getElementById('edit-from-preview-btn').onclick = goBackToForm;
+            document.getElementById('reupload-btn-preview').onclick = resetApp;
+        }
+
+        async function processFile(file) {
+            console.log('✓ Processing file:', file.name);
+            hideError('upload-error');
+
+            if (!file.name.toLowerCase().endsWith('.docx')) {
+                showError('upload-error', 'Please upload a valid .docx file');
+                return;
+            }
+
+            if (file.size > MAX_FILE_SIZE) {
+                showError('upload-error', 'File size must be less than 10MB');
+                return;
+            }
+
+            state.fileName = file.name;
+            state.document = file;
+            showLoading(true);
+
+            try {
+                const text = await parseDocxFile(file);
+                state.originalText = text;
+                analyzeDocument(text);
+                showLoading(false);
+                showScreen('analysis');
+            } catch (error) {
+                showLoading(false);
+                showError('upload-error', error.message || 'Could not process document. Please try again.');
+                console.error('Error:', error);
+            }
+        }
+
+        function analyzeDocument(text) {
+            const placeholders = extractPlaceholders(text);
+            state.placeholders = placeholders.map((key, idx) => ({
+                key,
+                type: inferFieldType(key),
+                position: idx,
+                required: true
+            }));
+            state.noPlaceholders = state.placeholders.length === 0;
+        }
+
+        function showScreen(screen) {
+            state.currentScreen = screen;
+            document.querySelectorAll('.screen').forEach(sc => {
+                sc.style.display = 'none';
+            });
+            const screenEl = document.getElementById(screen + '-screen');
+            if (screenEl) {
+                screenEl.style.display = 'block';
+                if (screen === 'analysis') renderAnalysisScreen();
+                if (screen === 'form') renderFormScreen();
+                if (screen === 'preview') renderPreviewScreen();
+            }
+        }
+
+        function renderAnalysisScreen() {
+            document.getElementById('doc-filename').textContent = state.fileName;
+            document.getElementById('doc-size').textContent = formatFileSize(state.document.size);
+            const analysisMsg = document.getElementById('analysis-message');
+            const startBtn = document.getElementById('start-filling-btn');
+            if (state.noPlaceholders) {
+                analysisMsg.textContent = '✓ No placeholders detected. This document appears to be already filled.';
+                analysisMsg.style.color = '#f59e0b';
+                startBtn.textContent = 'Preview & Download';
+            } else {
+                analysisMsg.textContent = `Found ${state.placeholders.length} field${state.placeholders.length !== 1 ? 's' : ''} to fill:`;
+                startBtn.textContent = 'Start Filling';
+            }
+            renderDetectedFields();
+        }
+
+        function renderDetectedFields() {
+            const container = document.getElementById('detected-fields');
+            container.innerHTML = '';
+            if (state.noPlaceholders) {
+                container.innerHTML = '<p style="text-align: center; color: #999; padding: 20px;">No fields to fill</p>';
+                return;
+            }
+            state.placeholders.forEach((field, idx) => {
+                const fieldCard = document.createElement('div');
+                fieldCard.className = 'field-card';
+                fieldCard.innerHTML = `
+                    <div class="field-info">
+                        <div class="field-name">${idx + 1}. ${formatFieldName(field.key)}</div>
+                        <div class="field-type">${field.type}</div>
+                    </div>
+                    <div class="field-badge">Required</div>
+                `;
+                container.appendChild(fieldCard);
+            });
+        }
+
+        function renderFormScreen() {
+            updateProgress();
+            document.getElementById('chat-messages').innerHTML = '';
+        }
+
+        function askNextQuestion() {
+            state.currentQuestionIndex++;
+            if (state.currentQuestionIndex >= state.placeholders.length) {
+                addSystemMessage('✓ All fields complete! Preview your document.');
+                document.getElementById('next-btn').disabled = true;
+                document.getElementById('skip-btn').disabled = true;
+                document.getElementById('user-input').disabled = true;
+                return;
+            }
+            const currentField = state.placeholders[state.currentQuestionIndex];
+            addSystemMessage(`What should I use for "${formatFieldName(currentField.key)}"?`);
+            const userInput = document.getElementById('user-input');
+            userInput.value = '';
+            if (state.userResponses.has(currentField.key)) {
+                userInput.value = state.userResponses.get(currentField.key);
+            }
+            userInput.focus();
+            updateProgress();
+            updateNavigationButtons();
+        }
+
+        function handleNext() {
+            const input = document.getElementById('user-input');
+            const value = input.value.trim();
+            hideError('input-error');
+            if (!value) {
+                showError('input-error', 'Please enter a value or click Skip');
+                return;
+            }
+            const currentField = state.placeholders[state.currentQuestionIndex];
+            if (!validateInput(value, currentField.type)) {
+                showError('input-error', `Please enter a valid ${currentField.type}`);
+                return;
+            }
+            state.userResponses.set(currentField.key, value);
+            addUserMessage(value);
+            askNextQuestion();
+        }
+
+        function handleBack() {
+            if (state.currentQuestionIndex > 0) {
+                state.currentQuestionIndex--;
+                const chatMessages = document.getElementById('chat-messages');
+                if (chatMessages.children.length >= 2) {
+                    chatMessages.removeChild(chatMessages.lastChild);
+                    chatMessages.removeChild(chatMessages.lastChild);
+                }
+                state.currentQuestionIndex--;
+                askNextQuestion();
+            }
+        }
+
+        function handleSkip() {
+            const currentField = state.placeholders[state.currentQuestionIndex];
+            state.userResponses.set(currentField.key, `[${currentField.key}]`);
+            addUserMessage('(Skipped)');
+            askNextQuestion();
+        }
+
+        function addSystemMessage(text) {
+            const chatMessages = document.getElementById('chat-messages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message message-system';
+            messageDiv.textContent = text;
+            chatMessages.appendChild(messageDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        function addUserMessage(text) {
+            const chatMessages = document.getElementById('chat-messages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message message-user';
+            messageDiv.textContent = text;
+            chatMessages.appendChild(messageDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        function updateProgress() {
+            const total = state.placeholders.length;
+            const current = Math.min(state.currentQuestionIndex + 1, total);
+            document.getElementById('progress-text').textContent = `Question ${current} of ${total}`;
+            const percentage = total > 0 ? (current / total) * 100 : 100;
+            document.getElementById('progress-fill-thin').style.width = `${percentage}%`;
+        }
+
+        function updateNavigationButtons() {
+            const backBtn = document.getElementById('back-btn');
+            const nextBtn = document.getElementById('next-btn');
+            const skipBtn = document.getElementById('skip-btn');
+            backBtn.disabled = state.currentQuestionIndex === 0;
+            if (state.currentQuestionIndex >= state.placeholders.length) {
+                nextBtn.disabled = true;
+                skipBtn.disabled = true;
+            } else {
+                nextBtn.disabled = false;
+                skipBtn.disabled = false;
+            }
+        }
+
+        function renderPreviewScreen() {
+            const previewMsg = document.getElementById('preview-extra-message');
+            if (state.noPlaceholders) {
+                previewMsg.textContent = '✓ No fields to fill. This is your document.';
+                previewMsg.style.display = 'block';
+            } else {
+                previewMsg.style.display = 'none';
+            }
+            showOriginalDoc();
+        }
+
+        function showOriginalDoc() {
+            document.getElementById('original-tab').classList.add('active');
+            document.getElementById('completed-tab').classList.remove('active');
+            document.getElementById('original-preview').style.display = 'block';
+            document.getElementById('completed-preview').style.display = 'none';
+            const content = document.getElementById('original-content');
+            content.innerHTML = highlightPlaceholders(state.originalText, state.placeholders);
+        }
+
+        function showCompletedDoc() {
+            document.getElementById('original-tab').classList.remove('active');
+            document.getElementById('completed-tab').classList.add('active');
+            document.getElementById('original-preview').style.display = 'none';
+            document.getElementById('completed-preview').style.display = 'block';
+            const content = document.getElementById('completed-content');
+            content.innerHTML = fillPlaceholders(state.originalText, state.placeholders, state.userResponses);
+        }
+
+        function handleDownload() {
+            showLoading(true);
+            try {
+                let textContent = state.originalText;
+                state.placeholders.forEach(field => {
+                    const value = state.userResponses.get(field.key) || `[${field.key}]`;
+                    const patterns = [`{{${field.key}}}`, `{${field.key}}`, `[${field.key}]`];
+                    patterns.forEach(pattern => {
+                        textContent = textContent.replace(new RegExp(escapeRegExp(pattern), 'g'), value);
+                    });
+                });
+                const blob = new Blob([textContent], { type: 'text/plain' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = state.fileName.replace('.docx', '_completed.txt');
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                showLoading(false);
+            } catch (error) {
+                showLoading(false);
+                console.error('Download error:', error);
+            }
+        }
+
+        function goBackToForm() {
+            state.currentQuestionIndex = state.formState;
+            showScreen('form');
+            const chatMessages = document.getElementById('chat-messages');
+            chatMessages.innerHTML = '';
+            for (let i = 0; i <= state.currentQuestionIndex; i++) {
+                const field = state.placeholders[i];
+                addSystemMessage(`What should I use for "${formatFieldName(field.key)}"?`);
+                if (state.userResponses.has(field.key)) {
+                    addUserMessage(state.userResponses.get(field.key));
+                }
+            }
+            updateProgress();
+            updateNavigationButtons();
+            const userInput = document.getElementById('user-input');
+            if (userInput) {
+                if (state.userResponses.has(state.placeholders[state.currentQuestionIndex].key)) {
+                    userInput.value = state.userResponses.get(state.placeholders[state.currentQuestionIndex].key);
+                }
+                userInput.focus();
+            }
+        }
+
+        function resetApp() {
+            state.currentScreen = 'upload';
+            state.document = null;
+            state.placeholders = [];
+            state.userResponses = new Map();
+            state.currentQuestionIndex = -1;
+            state.originalText = '';
+            state.fileName = '';
+            state.noPlaceholders = false;
+            state.formState = -1;
+            document.getElementById('chat-messages').innerHTML = '';
+            document.getElementById('user-input').value = '';
+            document.getElementById('user-input').disabled = false;
+            document.getElementById('next-btn').disabled = false;
+            document.getElementById('skip-btn').disabled = false;
+            showScreen('upload');
+        }
+
+        document.addEventListener('DOMContentLoaded', init);
+        if (document.readyState === 'interactive' || document.readyState === 'complete') {
+            init();
+        }
+    </script>
+</body>
+</html>
